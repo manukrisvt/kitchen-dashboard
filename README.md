@@ -79,6 +79,30 @@ npm run dev            # Vite dev server on :5173, proxies /api to :3000
 - The layout shifts a few pixels every 15 minutes to reduce burn-in on an
   always-on display
 
+## Google Drive photo sync (recommended)
+
+Photos dropped into a Google Drive folder (shared with a service account)
+sync to the wall automatically every 10 minutes — HEIC iPhone photos are
+converted to JPEG server-side. Deleting a photo from the folder removes it
+from the wall on the next sync.
+
+**One-time setup:**
+1. [Google Cloud console](https://console.cloud.google.com) → create project →
+   enable the **Google Drive API** → create a **Service Account** →
+   Keys → Add Key → JSON (downloads a key file)
+2. Create a Drive folder (e.g. "KitchenWall") → Share it with the service
+   account's email (Editor). Or set `DRIVE_FOLDER_ID` explicitly.
+3. Add Railway env vars:
+   - `GOOGLE_SERVICE_ACCOUNT_JSON` — paste the **entire contents** of the
+     downloaded JSON file (or a file path, locally)
+   - `DRIVE_FOLDER_ID` — optional; the folder is auto-discovered when the
+     service account has exactly one shared folder
+
+**Daily use:** add photos to the Drive folder from any device (phone Share →
+Drive, or drag-in from the Mac). They appear on the wall within ~10 min.
+
+A manual sync trigger also exists: `POST /api/photos/sync`.
+
 ## Photo background
 
 The dashboard rotates through family photos as its background (cross-fade every

@@ -16,6 +16,7 @@ const PG_SCHEMA = `CREATE TABLE IF NOT EXISTS photos (
   mime TEXT NOT NULL,
   size INTEGER NOT NULL,
   data BYTEA NOT NULL,
+  drive_id TEXT UNIQUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 )`;
 const SQLITE_SCHEMA = `CREATE TABLE IF NOT EXISTS photos (
@@ -24,6 +25,7 @@ const SQLITE_SCHEMA = `CREATE TABLE IF NOT EXISTS photos (
   mime TEXT NOT NULL,
   size INTEGER NOT NULL,
   data BLOB NOT NULL,
+  drive_id TEXT UNIQUE,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 )`;
 
@@ -35,12 +37,22 @@ if (USE_PG) {
     max: 5
   });
   await pg.query(PG_SCHEMA);
+  await pg.query(`ALTER TABLE photos ADD COLUMN IF NOT EXISTS drive_id TEXT`).catch(() => {});
+  await pg.query(
+    `CREATE UNIQUE INDEX IF NOT EXISTS photos_drive_id_uniq ON photos (drive_id) WHERE drive_id IS NOT NULL`
+  ).catch(() => {});
 } else {
   const { default: Database } = await import('better-sqlite3');
   const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
   fs.mkdirSync(DATA_DIR, { recursive: true });
   db = new Database(path.join(DATA_DIR, 'photos.db'));
   db.exec(SQLITE_SCHEMA);
+  // Migration for DBs created before drive_id existed
+  const cols = db.prepare('PRAGMA table_info(photos)').all();
+  if (!cols.some((c) => c.name === 'drive_id')) {
+    db.exec('ALTER TABLE photos ADD COLUMN drive_id TEXT');
+    db.exec('CREATE UNIQUE INDEX photos_drive_id_uniq ON photos (drive_id) WHERE drive_id IS NOT NULL');
+  }
 }
 
 export const photosDb = {
@@ -68,6 +80,46 @@ export const photosDb = {
   async remove(id) {
     if (USE_PG) return (await pg.query('DELETE FROM photos WHERE id = $1', [id])).rowCount > 0;
     return db.prepare('DELETE FROM photos WHERE id = ?').run(id).changes > 0;
+  },
+  async getByDriveId(driveId) {
+    if (USE_PG)
+      return (await pg.query('SELECT id FROM photos WHERE drive_id = $1', [driveId])).rows[0] || null;
+    return db.prepare('SELECT id FROM photos WHERE drive_id = ?').get(driveId) || null;
+  },
+  async insertWithDriveId(filename, mime, size, buffer, driveId) {
+    if (USE_PG) {
+      const r = await pg.query(
+        `INSERT INTO photos (filename, mime, size, data, drive_id)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (drive_id) DO NOTHING
+         RETURNING id`,
+        [filename, mime, size, buffer, driveId]
+      );
+      return r.rows[0]?.id ?? null;
+    }
+    try {
+      const info = db
+        .prepare('INSERT INTO photos (filename, mime, size, data, drive_id) VALUES (?, ?, ?, ?, ?)')
+        .run(filename, mime, size, buffer, driveId);
+      return info.lastInsertRowid;
+    } catch {
+      return null; // duplicate drive_id — already synced
+    }
+  },
+  async removeDriveOrphans(currentDriveIds) {
+    // Delete photos that came from Drive but are no longer in the folder
+    if (currentDriveIds.length === 0) return 0;
+    const placeholders = currentDriveIds.map((_, i) => (USE_PG ? `\$${i + 1}` : '?')).join(',');
+    if (USE_PG) {
+      const r = await pg.query(
+        `DELETE FROM photos WHERE drive_id IS NOT NULL AND drive_id NOT IN (${placeholders})`,
+        currentDriveIds
+      );
+      return r.rowCount;
+    }
+    return db
+      .prepare(`DELETE FROM photos WHERE drive_id IS NOT NULL AND drive_id NOT IN (${placeholders})`)
+      .run(...currentDriveIds).changes;
   }
 };
 

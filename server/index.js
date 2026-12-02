@@ -5,6 +5,7 @@ import { getEvents } from './events.js';
 import { getWeather } from './weather.js';
 import choresDb from './chores.js';
 import photosDb, { isAllowedPhoto, maxPhotoBytes } from './photos.js';
+import { syncOnce, startDriveSync } from './driveSync.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -115,6 +116,17 @@ app.delete('/api/photos/:id(\\d+)', async (req, res) => {
   res.json({ ok: true });
 });
 
+// Manual Drive sync trigger (also runs automatically every 10 min)
+app.post('/api/photos/sync', async (req, res) => {
+  try {
+    const result = await syncOnce();
+    res.json(result);
+  } catch (err) {
+    console.error('drive sync error:', err.message);
+    res.status(502).json({ error: 'Drive sync failed', detail: err.message });
+  }
+});
+
 // Serve the built React app for all other routes
 const dist = path.join(__dirname, '..', 'dist');
 app.use(express.static(dist));
@@ -124,6 +136,8 @@ app.get('/upload', (req, res) => {
 app.get('*', (req, res) => {
   res.sendFile(path.join(dist, 'index.html'));
 });
+
+startDriveSync();
 
 app.listen(PORT, () => {
   console.log(`Kitchen dashboard listening on http://localhost:${PORT}`);
