@@ -91,7 +91,7 @@ export const photosDb = {
       const r = await pg.query(
         `INSERT INTO photos (filename, mime, size, data, drive_id)
          VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (drive_id) DO NOTHING
+         ON CONFLICT (drive_id) WHERE drive_id IS NOT NULL DO NOTHING
          RETURNING id`,
         [filename, mime, size, buffer, driveId]
       );
