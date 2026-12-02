@@ -387,17 +387,17 @@ function usePhotoBackground() {
 }
 
 function PhotoBackground({ photo, onNext, onPrev }) {
-  // Swipe (touch) for manual photo changes
-  const touchStart = useRef(null);
+  // Pointer events: swipe works for touch (iPad), mouse, and trackpad drags
+  const dragStart = useRef(null);
 
-  const onTouchStart = (e) => {
-    touchStart.current = e.touches[0].clientX;
+  const onPointerDown = (e) => {
+    dragStart.current = e.clientX;
   };
-  const onTouchEnd = (e) => {
-    if (touchStart.current == null) return;
-    const dx = e.changedTouches[0].clientX - touchStart.current;
-    touchStart.current = null;
-    if (Math.abs(dx) < 60) return; // ignore short swipes/taps (UI interactions)
+  const onPointerUp = (e) => {
+    if (dragStart.current == null) return;
+    const dx = e.clientX - dragStart.current;
+    dragStart.current = null;
+    if (Math.abs(dx) < 60) return; // ignore short drags/taps (UI interactions)
     if (dx < 0) onNext();
     else onPrev();
   };
@@ -405,8 +405,8 @@ function PhotoBackground({ photo, onNext, onPrev }) {
   return (
     <div
       className="absolute inset-0 overflow-hidden"
-      onTouchStart={onTouchStart}
-      onTouchEnd={onTouchEnd}
+      onPointerDown={onPointerDown}
+      onPointerUp={onPointerUp}
     >
       {photo && (
         <img
