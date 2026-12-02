@@ -314,21 +314,42 @@ function Next7Column({ events, weather, weatherError, weatherUpdatedAt, chores, 
 
 // ---- Photo background: cross-fades through family photos with a dark overlay ----
 const PHOTO_ROTATE_MS = 5 * 60 * 1000; // new photo every 5 minutes
+const PHOTO_LIST_REFRESH_MS = 10 * 60 * 1000; // pick up newly synced Drive photos
 
 function usePhotoBackground() {
   const [photo, setPhoto] = useState(null);
-  const [next, setNext] = useState(null);
+  const photosRef = useRef([]);
+  const idxRef = useRef(0);
+
+  const show = useCallback((url) => {
+    // Preload, then swap so the fade is seamless
+    const img = new Image();
+    img.onload = () => setPhoto(url);
+    img.src = url;
+  }, []);
+
+  const advance = useCallback(
+    (step = 1, random = false) => {
+      const photos = photosRef.current;
+      if (photos.length === 0) return;
+      if (random) {
+        // Pick a different photo at random (rotation default)
+        let candidate;
+        do {
+          candidate = photos[Math.floor(Math.random() * photos.length)];
+        } while (photos.length > 1 && candidate === photo);
+        idxRef.current = photos.indexOf(candidate);
+        show(candidate);
+      } else {
+        idxRef.current = (idxRef.current + step + photos.length) % photos.length;
+        show(photos[idxRef.current]);
+      }
+    },
+    [photo, show]
+  );
 
   useEffect(() => {
     let cancelled = false;
-    let photos = [];
-    let idx = 0;
-
-    const pick = () => {
-      if (photos.length === 0) return null;
-      idx = (idx + 1 + Math.floor(Math.random() * (photos.length - 1))) % photos.length;
-      return photos[idx];
-    };
 
     const load = async () => {
       try {
@@ -336,43 +357,71 @@ function usePhotoBackground() {
         if (!res.ok) return;
         const json = await res.json();
         if (cancelled || !json.photos?.length) return;
-        photos = json.photos.map((p) => p.url);
-        setPhoto((cur) => cur ?? pick());
+        const urls = json.photos.map((p) => p.url);
+        photosRef.current = urls;
+        // First ever load: show a random photo. Later refreshes keep the
+        // current photo so the wall doesn't jump every 10 minutes.
+        setPhoto((cur) => {
+          if (cur) return cur;
+          const first = urls[Math.floor(Math.random() * urls.length)];
+          idxRef.current = urls.indexOf(first);
+          return first;
+        });
       } catch { /* no photos — plain background is fine */ }
     };
 
     load();
-    const rotateId = setInterval(() => {
-      const p = pick();
-      if (p && !cancelled) {
-        // Preload, then swap so the fade is seamless
-        const img = new Image();
-        img.onload = () => !cancelled && setPhoto(p);
-        img.src = p;
-      }
-    }, PHOTO_ROTATE_MS);
+    const listId = setInterval(load, PHOTO_LIST_REFRESH_MS);
+    const rotateId = setInterval(() => advance(0, true), PHOTO_ROTATE_MS);
     return () => {
       cancelled = true;
+      clearInterval(listId);
       clearInterval(rotateId);
     };
-  }, []);
+  }, [advance]);
 
-  return photo;
+  const next = useCallback(() => advance(1), [advance]);
+  const prev = useCallback(() => advance(-1), [advance]);
+
+  return { photo, next, prev };
 }
 
-function PhotoBackground({ photo }) {
+function PhotoBackground({ photo, onNext, onPrev }) {
+  // Swipe (touch) for manual photo changes
+  const touchStart = useRef(null);
+
+  const onTouchStart = (e) => {
+    touchStart.current = e.touches[0].clientX;
+  };
+  const onTouchEnd = (e) => {
+    if (touchStart.current == null) return;
+    const dx = e.changedTouches[0].clientX - touchStart.current;
+    touchStart.current = null;
+    if (Math.abs(dx) < 60) return; // ignore short swipes/taps (UI interactions)
+    if (dx < 0) onNext();
+    else onPrev();
+  };
+
   return (
-    <div className="absolute inset-0 overflow-hidden" aria-hidden="true">
+    <div
+      className="absolute inset-0 overflow-hidden"
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
+    >
       {photo && (
         <img
           src={photo}
           alt=""
           className="absolute inset-0 w-full h-full object-cover object-top transition-opacity duration-[3000ms] opacity-100"
+          draggable={false}
         />
       )}
+      {/* Edge tap-zones: left = previous, right = next (mouse friendly) */}
+      <div className="absolute left-0 top-0 bottom-0 w-[6%]" onClick={onPrev} aria-hidden="true" />
+      <div className="absolute right-0 top-0 bottom-0 w-[6%]" onClick={onNext} aria-hidden="true" />
       {/* Dark overlay keeps all text readable over any photo */}
-      <div className="absolute inset-0 bg-ink-950/80" />
-      <div className="absolute inset-0 bg-gradient-to-b from-ink-950/60 via-transparent to-ink-950/60" />
+      <div className="absolute inset-0 bg-ink-950/80 pointer-events-none" />
+      <div className="absolute inset-0 bg-gradient-to-b from-ink-950/60 via-transparent to-ink-950/60 pointer-events-none" />
     </div>
   );
 }
@@ -384,7 +433,7 @@ export default function App() {
   const chores = usePolling('/api/chores', EVENTS_POLL_MS);
   useWakeLock();
   const offset = useBurnInShift();
-  const photo = usePhotoBackground();
+  const { photo, next: nextPhoto, prev: prevPhoto } = usePhotoBackground();
 
   const handleChoreDone = async (id) => {
     // Optimistic: remove locally, then fire request; refetch on failure
@@ -398,7 +447,7 @@ export default function App() {
 
   return (
     <div className="relative h-full w-full bg-ink-950">
-      <PhotoBackground photo={photo} />
+      <PhotoBackground photo={photo} onNext={nextPhoto} onPrev={prevPhoto} />
       <div
         className="relative burnin-shift h-full w-full flex flex-col"
         style={{ transform: `translate(${offset.x}px, ${offset.y}px)` }}
